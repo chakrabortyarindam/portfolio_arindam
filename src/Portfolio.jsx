@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import * as THREE from 'three'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import Lenis from 'lenis'
 import { Code2, Globe2, ChevronDown, ShoppingBag, X, Sun, Moon, Star, UserRound, ChevronLeft, ChevronRight } from 'lucide-react'
 import { siReact, siJavascript, siHtml5, siCss, siTailwindcss, siWordpress, siWix, siShopify, siWhatsapp } from 'simple-icons'
 import CV from './CV.jsx'
+import { HeroModelScene, CosmicBackground } from './ThreeScenes.jsx'
 import { featuredProjects as projects } from './projects.js'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -136,12 +137,14 @@ function useReveal() {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
 
     const animation = gsap.fromTo(element,
-      { autoAlpha: 0, y: 28 },
+      { autoAlpha: 0, y: 60, scale: 0.97 },
       {
         autoAlpha: 1,
         y: 0,
-        duration: 0.8,
-        ease: 'power3.out',
+        scale: 1,
+        duration: 1.2,
+        ease: 'expo.out',
+        clearProps: 'transform',
         scrollTrigger: {
           trigger: element,
           start: 'top 88%',
@@ -169,151 +172,6 @@ function BrandIcon({ icon, color, size = 20 }) {
       <path d={icon.path} />
     </svg>
   )
-}
-
-function ThreeHeroScene({ theme }) {
-  const mountRef = useRef(null)
-
-  useEffect(() => {
-    const mount = mountRef.current
-    if (!mount) return undefined
-
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100)
-    camera.position.set(0, 0.15, 7.4)
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    renderer.setClearColor(0x000000, 0)
-    mount.appendChild(renderer.domElement)
-
-    const accentHex = theme === 'light' ? '#566b48' : '#b7c28e'
-    const accent = new THREE.Color(accentHex)
-    const softAccent = new THREE.Color(theme === 'light' ? '#ad6d51' : '#d29474')
-    const group = new THREE.Group()
-    const motionGroup = new THREE.Group()
-    motionGroup.position.set(-0.18, 0.08, -0.65)
-    motionGroup.scale.setScalar(0.62)
-    group.add(motionGroup)
-    scene.add(group)
-
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.45, 2), new THREE.MeshBasicMaterial({ color: accent, wireframe: true, transparent: true, opacity: 0.38 }))
-    const innerCore = new THREE.Mesh(new THREE.IcosahedronGeometry(0.92, 1), new THREE.MeshBasicMaterial({ color: softAccent, wireframe: true, transparent: true, opacity: 0.26 }))
-    motionGroup.add(core, innerCore)
-
-    const ringMaterial = new THREE.MeshBasicMaterial({ color: accent, wireframe: true, transparent: true, opacity: 0.25 })
-    const rings = [
-      { rotation: [0.3, 0.2, 0.2], scale: 1.75 },
-      { rotation: [1.1, 0.3, -0.4], scale: 2.05 },
-      { rotation: [-0.6, 0.8, 0.2], scale: 2.35 },
-    ].map(({ rotation, scale }) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.012, 8, 96), ringMaterial)
-      ring.rotation.set(...rotation)
-      ring.scale.setScalar(scale)
-      motionGroup.add(ring)
-      return ring
-    })
-
-    const particleCount = 620
-    const positions = new Float32Array(particleCount * 3)
-    for (let index = 0; index < particleCount; index += 1) {
-      const radius = 2.2 + Math.random() * 2.4
-      const theta = Math.random() * Math.PI * 2
-      const phi = Math.acos((Math.random() * 2) - 1)
-      positions[index * 3] = radius * Math.sin(phi) * Math.cos(theta)
-      positions[(index * 3) + 1] = radius * Math.cos(phi)
-      positions[(index * 3) + 2] = radius * Math.sin(phi) * Math.sin(theta)
-    }
-    const particleGeometry = new THREE.BufferGeometry()
-    particleGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    const particles = new THREE.Points(particleGeometry, new THREE.PointsMaterial({ color: softAccent, size: 0.025, transparent: true, opacity: 0.7, sizeAttenuation: true }))
-    scene.add(particles)
-
-    const targetRotation = new THREE.Vector2()
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const hero = mount.closest('.hero')
-    const scrollAnimation = reducedMotion.matches || !hero ? null : gsap.timeline({
-      scrollTrigger: {
-        trigger: hero,
-        start: 'top top',
-        end: 'bottom top',
-        scrub: 1,
-      },
-    }).to(group.rotation, { x: 0.42, y: 1.05, z: -0.12, ease: 'none' })
-    let frameId = null
-    let isVisible = false
-
-    const resize = () => {
-      const { width, height } = mount.getBoundingClientRect()
-      if (!width || !height) return
-      camera.aspect = width / height
-      camera.position.z = Math.max(7.4, 2.9 / (2 * camera.aspect * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))))
-      camera.updateProjectionMatrix()
-      renderer.setSize(width, height, false)
-    }
-    const onPointerMove = (event) => {
-      if (reducedMotion.matches) return
-      const bounds = mount.getBoundingClientRect()
-      targetRotation.set(-(((event.clientY - bounds.top) / bounds.height) * 2 - 1) * 0.22, (((event.clientX - bounds.left) / bounds.width) * 2 - 1) * 0.3)
-    }
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        if (frameId !== null) window.cancelAnimationFrame(frameId)
-        frameId = null
-      } else if (isVisible && frameId === null && !reducedMotion.matches) {
-        animate()
-      }
-    }
-    const animate = () => {
-      if (!isVisible || document.hidden) {
-        frameId = null
-        return
-      }
-      frameId = window.requestAnimationFrame(animate)
-      const motionScale = reducedMotion.matches ? 0 : 1
-      motionGroup.rotation.x += (targetRotation.x - motionGroup.rotation.x) * 0.035
-      motionGroup.rotation.y += (targetRotation.y - motionGroup.rotation.y) * 0.035
-      motionGroup.rotation.z += 0.0015 * motionScale
-      core.rotation.y += 0.003 * motionScale
-      innerCore.rotation.y -= 0.004 * motionScale
-      rings.forEach((ring, index) => { ring.rotation.z += (0.001 + (index * 0.0007)) * motionScale })
-      particles.rotation.y -= 0.00035 * motionScale
-      renderer.render(scene, camera)
-    }
-
-    const observer = new ResizeObserver(resize)
-    const visibilityObserver = new IntersectionObserver(([entry]) => {
-      isVisible = entry.isIntersecting
-      if (isVisible && !document.hidden && frameId === null && !reducedMotion.matches) animate()
-      if (!isVisible && frameId !== null) {
-        window.cancelAnimationFrame(frameId)
-        frameId = null
-      }
-    }, { rootMargin: '100px' })
-    observer.observe(mount)
-    visibilityObserver.observe(mount)
-    mount.addEventListener('pointermove', onPointerMove)
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    resize()
-    if (reducedMotion.matches) renderer.render(scene, camera)
-
-    return () => {
-      if (frameId !== null) window.cancelAnimationFrame(frameId)
-      observer.disconnect()
-      visibilityObserver.disconnect()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      scrollAnimation?.scrollTrigger?.kill()
-      scrollAnimation?.kill()
-      mount.removeEventListener('pointermove', onPointerMove)
-      scene.traverse((object) => {
-        if (object.geometry) object.geometry.dispose()
-        if (object.material) (Array.isArray(object.material) ? object.material : [object.material]).forEach((material) => material.dispose())
-      })
-      renderer.dispose()
-      renderer.domElement.remove()
-    }
-  }, [theme])
-
-  return <div className="three-hero-scene" ref={mountRef} aria-hidden="true" />
 }
 
 function Header({ theme, onThemeToggle }) {
@@ -372,12 +230,7 @@ function Hero({ theme }) {
       </div>
       <div className="hero-visual" aria-label="Interactive three dimensional frontend developer visual">
         <div className="visual-photo">
-          <ThreeHeroScene theme={theme} />
-          <img
-            className="hero-character-image"
-            src={`${import.meta.env.BASE_URL}images/hero-character.png`}
-            alt="Illustration of a developer sitting in a chair and coding on a laptop"
-          />
+          <HeroModelScene theme={theme} />
           <span className="visual-grid" aria-hidden="true" />
           <span className="visual-top-chip"><i /> FRONTEND / UI / E-COMMERCE</span>
         </div>
@@ -399,7 +252,7 @@ function Hero({ theme }) {
             style={{ '--tech-index': index, '--tech-count': skills.length }}
             key={name}
           >
-            {brandIcon ? <BrandIcon icon={brandIcon} color="currentColor" size={20} /> : <Icon size={20} strokeWidth={1.8} aria-hidden="true" />}
+            {brandIcon ? <BrandIcon icon={brandIcon} color="currentColor" size={26} /> : <Icon size={26} strokeWidth={1.8} aria-hidden="true" />}
             <span className="hero-tech-tooltip" aria-hidden="true">{name}</span>
           </span>
         ))}
@@ -602,7 +455,21 @@ function Toolkit() {
                 const detailId = `skill-detail-${index}`
 
                 return (
-                  <li className={isExpanded ? 'skill-item is-expanded' : 'skill-item'} key={name}>
+                  <li className={isExpanded ? 'skill-item is-expanded' : 'skill-item'} style={brandColor ? { '--brand': brandColor } : undefined} key={name}>
+                    <div className="skill-card">
+                      <div className="skill-front" aria-hidden="true">
+                        <span className="skill-icon">
+                          {brandIcon
+                            ? <BrandIcon icon={brandIcon} color={brandColor} size={30} />
+                            : <Icon size={30} strokeWidth={1.7} />}
+                        </span>
+                        <span className="skill-name">{name}</span>
+                      </div>
+                      <div className="skill-details" id={detailId} aria-labelledby={triggerId} aria-hidden={!isExpanded}>
+                        <span className="skill-back-title" aria-hidden="true">{name}</span>
+                        <p>{description}</p>
+                      </div>
+                    </div>
                     <button
                       className="skill-trigger"
                       id={triggerId}
@@ -611,33 +478,26 @@ function Toolkit() {
                       aria-controls={detailId}
                       onClick={() => setExpandedSkill(isExpanded ? null : index)}
                     >
-                      <span className="skill-icon" aria-hidden="true">
-                        {brandIcon
-                          ? <BrandIcon icon={brandIcon} color={brandColor} size={17} />
-                          : <Icon size={17} strokeWidth={1.7} />}
-                      </span>
-                      <span className="skill-name">{name}</span>
-                      <ChevronDown className="skill-chevron" size={16} aria-hidden="true" />
+                      <span className="skill-trigger-label">{name}</span>
                     </button>
-                    <div className="skill-details" id={detailId} aria-labelledby={triggerId} aria-hidden={!isExpanded}>
-                      <div className="skill-details-inner"><p>{description}</p></div>
-                    </div>
                   </li>
                 )
               })}
             </ul>
           </div>
-          <div className="toolkit-code" aria-hidden="true">
-            <div className="toolkit-code-header"><span><i /> PROFILE / PROFILE.JS</span><span>REACT</span></div>
-            <pre>
-              {codeLines.map((line, index) => (
-                <span className={activeCodeLine === index ? 'toolkit-code-line is-active' : 'toolkit-code-line'} key={line}>
-                  <span className="toolkit-code-number">{String(index + 1).padStart(2, '0')}</span>
-                  <code>{line}</code>
-                </span>
-              ))}
-            </pre>
-            <div className="toolkit-code-footer"><span>10+ YEARS BUILDING FOR THE WEB</span><span>{String(activeCodeLine + 1).padStart(2, '0')} / {String(codeLines.length).padStart(2, '0')}</span></div>
+          <div className="toolkit-stage">
+            <div className="toolkit-code" aria-hidden="true">
+              <div className="toolkit-code-header"><span><i /> PROFILE / PROFILE.JS</span><span>REACT</span></div>
+              <pre>
+                {codeLines.map((line, index) => (
+                  <span className={activeCodeLine === index ? 'toolkit-code-line is-active' : 'toolkit-code-line'} key={line}>
+                    <span className="toolkit-code-number">{String(index + 1).padStart(2, '0')}</span>
+                    <code>{line}</code>
+                  </span>
+                ))}
+              </pre>
+              <div className="toolkit-code-footer"><span>10+ YEARS BUILDING FOR THE WEB</span><span>{String(activeCodeLine + 1).padStart(2, '0')} / {String(codeLines.length).padStart(2, '0')}</span></div>
+            </div>
           </div>
         </div>
       </div>
@@ -868,7 +728,7 @@ export default function Portfolio() {
       localStorage.setItem('arindam-portfolio-theme', theme)
     } catch {}
 
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1d221c' : '#f6f1e7')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#030820' : '#f4f2ea')
   }, [theme])
 
   useEffect(() => {
@@ -892,8 +752,78 @@ export default function Portfolio() {
     }
   }, [])
 
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
+
+    const lenis = new Lenis({
+      duration: 1.25,
+      easing: (t) => Math.min(1, 1.001 - (2 ** (-10 * t))),
+      smoothWheel: true,
+      anchors: true,
+      prevent: (node) => Boolean(node.closest?.('dialog')),
+    })
+    lenis.on('scroll', ScrollTrigger.update)
+    const tick = (time) => lenis.raf(time * 1000)
+    gsap.ticker.add(tick)
+    gsap.ticker.lagSmoothing(0)
+
+    const pauseForDialogs = new MutationObserver(() => {
+      if (document.querySelector('dialog[open]')) lenis.stop()
+      else lenis.start()
+    })
+    pauseForDialogs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] })
+
+    return () => {
+      pauseForDialogs.disconnect()
+      gsap.ticker.remove(tick)
+      lenis.destroy()
+    }
+  }, [])
+
+  useEffect(() => {
+    const root = portfolioRef.current
+    if (!root || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
+
+    const context = gsap.context(() => {
+      gsap.utils.toArray('.section-title-row h2, .work-heading h2, .toolkit-layout h2, .freelance-heading h2, .reviews-intro h2, .contact-inner h2, .cv-card-copy h2').forEach((heading) => {
+        gsap.from(heading, {
+          yPercent: 45,
+          rotationX: -55,
+          autoAlpha: 0,
+          transformPerspective: 900,
+          transformOrigin: '50% 100%',
+          duration: 1.3,
+          ease: 'expo.out',
+          scrollTrigger: { trigger: heading, start: 'top 88%', once: true },
+        })
+      })
+
+      ScrollTrigger.batch('.capability-strip span, .rate-card, .skill-item, .reviewer, .contact-actions > a', {
+        start: 'top 92%',
+        once: true,
+        onEnter: (elements) => gsap.from(elements, { autoAlpha: 0, y: 40, duration: 1, ease: 'expo.out', stagger: 0.08, clearProps: 'transform,opacity,visibility' }),
+      })
+
+      gsap.to('.hero-copy', {
+        yPercent: -18,
+        autoAlpha: 0.15,
+        ease: 'none',
+        scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom top', scrub: true },
+      })
+
+      gsap.to('.contact-orbit', {
+        yPercent: -30,
+        ease: 'none',
+        scrollTrigger: { trigger: '.contact-section', start: 'top bottom', end: 'bottom top', scrub: true },
+      })
+    }, root)
+
+    return () => context.revert()
+  }, [])
+
   return (
     <div className="portfolio-app" data-theme={theme} ref={portfolioRef}>
+      <CosmicBackground theme={theme} />
       <div className="scroll-progress" aria-hidden="true" />
       <Header theme={theme} onThemeToggle={() => setTheme(current => current === 'dark' ? 'light' : 'dark')} />
       <main>
