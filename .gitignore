@@ -2,3 +2,8 @@ node_modules
 dist
 .env
 .DS_Store
+
+# Personal working files (kept locally, not published)
+Freelance_Pitch_Guide.md
+Kolkata_Leads.csv
+*.liquid
