@@ -1,0 +1,1456 @@
+{%- comment -%}
+  Hanging Rack Banner
+  Garments hang on a rail. Each item shows its SIDE view image; on hover
+  (tap on mobile) it turns to the FRONT view image and widens, the hanger
+  swings slightly, and the product name below updates. No quick-view popup.
+
+  Spacing: "Space between items" can go negative, so garments sit closer.
+  Photos are never cropped: the white canvas around a garment simply
+  overlaps its neighbour and is keyed out (made transparent), so only the
+  garments themselves show.
+
+  Smoothness notes
+  - White backgrounds are keyed out ONCE per photo (in a canvas) and the
+    result replaces the photo. Until then an SVG filter does the job; the
+    filter is slow to repaint, which is what made hover and the breeze jerky.
+  - Sizes are worked out again only when the width really changes (not when
+    a phone's address bar slides in/out), and never animate while resizing.
+  - Mouse hover waits a moment and ignores garments sliding under a still
+    cursor, so the rack no longer flickers between two garments.
+  - The phone slider scrolls in step with the garment opening, so the open
+    garment glides to the centre in one movement.
+{%- endcomment -%}
+
+{%- liquid
+  assign sid = section.id
+  assign rack_on = false
+  if section.settings.rail_type == 'rack'
+    assign rack_on = true
+  endif
+  # Rack colours: dark edge, base, light, highlight
+  case section.settings.rail_finish
+    when 'color'
+      assign rk_dark = section.settings.rod_color | color_darken: 22
+      assign rk_base = section.settings.rod_color | color_darken: 8
+      assign rk_light = section.settings.rod_color
+      assign rk_high = section.settings.rod_color | color_lighten: 10
+    when 'chrome'
+      assign rk_dark = '#5e5e5e'
+      assign rk_base = '#9a9a9a'
+      assign rk_light = '#d4d4d4'
+      assign rk_high = '#f8f8f8'
+    when 'oak'
+      assign rk_dark = '#8a5a2b'
+      assign rk_base = '#b98349'
+      assign rk_light = '#cf9d62'
+      assign rk_high = '#e6c08c'
+    else
+      assign rk_dark = '#3e2412'
+      assign rk_base = '#6b4024'
+      assign rk_light = '#8a5631'
+      assign rk_high = '#b98352'
+  endcase
+  assign key_t = section.settings.bg_cleanup | at_least: 2 | divided_by: 100.0
+-%}
+
+<style>
+  #hr-{{ sid }} {
+    --hr-bg-top: {{ section.settings.bg_top }};
+    --hr-bg-bottom: {{ section.settings.bg_bottom }};
+    --hr-text: {{ section.settings.text_color }};
+    --hr-side-w: {{ section.settings.spacing | plus: section.settings.cloth_gap }}px;
+    --hr-open: {{ section.settings.hover_space }}px;
+    --hr-top: {% if section.settings.show_hook %}42px{% else %}0px{% endif %};
+    --hr-h: {{ section.settings.garment_height | times: 1.15 | round }}px;
+    --hr-gap: 0px;
+    --hr-sag: {% if rack_on %}0{% else %}{{ section.settings.rail_bend }}{% endif %}px;
+    --hr-rack-room: {% if rack_on %}46px{% else %}0px{% endif %};
+    --hr-hook-target: {{ section.settings.rod_thickness | divided_by: -2.0 | plus: 15 | plus: section.settings.hook_adjust }}px;
+    --hr-footer-gap: {{ section.settings.footer_gap }}px;
+    --hr-ease: cubic-bezier(.22, .8, .24, 1);
+    --hr-speed: 700ms;
+    position: relative;
+    overflow: hidden;
+    color: var(--hr-text);
+    background: linear-gradient(180deg, var(--hr-bg-top) 0%, var(--hr-bg-bottom) 100%);
+    padding: {{ section.settings.padding_top }}px 0 {{ section.settings.padding_bottom }}px;
+  }
+  #hr-{{ sid }} .hr__eyebrow {
+    display: flex; justify-content: center; align-items: center; gap: 14px;
+    margin: 0 0 28px; font-size: 11px; letter-spacing: .22em; text-transform: uppercase;
+  }
+  #hr-{{ sid }} .hr__eyebrow strong { font-weight: 600; }
+  #hr-{{ sid }} .hr__eyebrow span { opacity: .55; font-weight: 500; }
+  #hr-{{ sid }} .hr__eyebrow i { width: 1px; height: 12px; background: currentColor; opacity: .35; }
+
+  #hr-{{ sid }} .hr__stage { position: relative; display: block; width: 100%; }
+  /* Rail (wooden or chrome), sagging slightly in the middle under the clothes */
+  #hr-{{ sid }} .hr__rail {
+    position: absolute; left: 0; top: 0; width: 100%;
+    z-index: 3; /* in front of the hangers: the hook curls over the rod */
+    overflow: visible; pointer-events: none;
+    filter: drop-shadow(0 3px 2.5px rgba(40, 22, 8, .28));
+  }
+  #hr-{{ sid }} .hr__track {
+    position: relative; z-index: 2;
+    overflow: hidden; /* everything fits, no scrolling */
+    overflow-x: clip; overflow-y: visible; /* ceiling bars can rise above the rod */
+    scroll-behavior: auto; /* the script animates the slider itself */
+  }
+  #hr-{{ sid }} .hr__row {
+    display: flex; align-items: flex-start; gap: 0;
+    width: max-content; margin: 0 auto;
+    padding: 0 32px calc(10px + var(--hr-sag) + var(--hr-rack-room));
+    position: relative;
+    /* The rack keeps one width; garments open inside it */
+    box-sizing: border-box;
+    min-width: var(--hr-row-min, 0px);
+    justify-content: center;
+  }
+  /* Side padding is worked out by the script (room for the rack's posts) */
+  #hr-{{ sid }} .hr__stage .hr__row { padding-inline: var(--hr-row-pad, 32px); }
+  /* Margin instead of flex gap, so the space can be negative (items overlap) */
+  #hr-{{ sid }} .hr__item + .hr__item { margin-left: var(--hr-gap); }
+
+  /* Sliding rail (only when the garments can't fit the screen) */
+  #hr-{{ sid }} .hr__stage.is-swipe .hr__track {
+    overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 6%, #000 94%, transparent 100%);
+            mask-image: linear-gradient(90deg, transparent 0, #000 6%, #000 94%, transparent 100%);
+  }
+  #hr-{{ sid }} .hr__stage.is-swipe .hr__track::-webkit-scrollbar { display: none; }
+
+  /* ---------- Clothing rack: rod with end knobs, two posts, base on wheels ---------- */
+  #hr-{{ sid }} .hr__rack {
+    --t: {{ section.settings.rod_thickness }}px;
+    --rk-dark: {{ rk_dark }}; --rk-base: {{ rk_base }}; --rk-light: {{ rk_light }}; --rk-high: {{ rk_high }};
+    position: absolute; top: 0; bottom: 0;
+    left: var(--hr-rack-inset, 16px); right: var(--hr-rack-inset, 16px);
+    z-index: 5; /* in front of the hangers: hooks curl over the rod */
+    pointer-events: none;
+    filter: drop-shadow(0 3px 3px rgba(40, 22, 8, .22));
+  }
+  #hr-{{ sid }} .hr__rack-rod,
+  #hr-{{ sid }} .hr__rack-base {
+    position: absolute; height: var(--t); border-radius: var(--t);
+    background: linear-gradient(180deg, var(--rk-high) 0%, var(--rk-light) 35%, var(--rk-base) 68%, var(--rk-dark) 100%);
+  }
+  #hr-{{ sid }} .hr__rack-rod {
+    --rh: calc(var(--t) * 2.2);           /* bar height: change 2.2 for thicker/thinner */
+    left: 6%; right: 6%;
+    top: calc(18px - var(--t) / 2);
+    height: var(--rh);
+    border-radius: 2px;                    /* square corners */
+    background: linear-gradient(180deg, var(--rk-high) 0%, var(--rk-light) 22%, var(--rk-base) 70%, var(--rk-dark) 100%);
+    box-shadow: inset 0 -1px 0 rgba(0,0,0,.12);
+  }
+  /* Flat square end caps instead of round knobs */
+  #hr-{{ sid }} .hr__rack-rod::before,
+  #hr-{{ sid }} .hr__rack-rod::after {
+    content: ""; position: absolute; top: -2px; bottom: -2px;
+    width: calc(var(--t) * .9); border-radius: 2px;
+    background: linear-gradient(180deg, var(--rk-high), var(--rk-base) 60%, var(--rk-dark));
+  }
+  #hr-{{ sid }} .hr__rack-rod::before { left: calc(var(--t) * -.5); }
+  #hr-{{ sid }} .hr__rack-rod::after { right: calc(var(--t) * -.5); }
+  /*#hr-{{ sid }} .hr__rack-post {
+    position: absolute; top: 18px; bottom: calc(18px + var(--t) / 2); width: var(--t);
+    background: linear-gradient(90deg, var(--rk-dark), var(--rk-light) 40%, var(--rk-base) 75%, var(--rk-dark));
+  }
+  #hr-{{ sid }} .hr__rack-post--l { left: 0; }
+  #hr-{{ sid }} .hr__rack-post--r { right: 0; }*/
+
+  #hr-{{ sid }} .hr__rack-drop {
+    position: absolute;
+    top: calc(18px - var(--hr-drop-h, 2000px)); height: var(--hr-drop-h, 2000px);
+    width: max(4px, calc(var(--t) * 1.3));
+    background: linear-gradient(90deg, var(--rk-dark), var(--rk-light) 40%, var(--rk-base) 75%, var(--rk-dark));
+  }
+  #hr-{{ sid }} .hr__rack-drop--l { left: calc(6% + var(--t) * .4); }
+  #hr-{{ sid }} .hr__rack-drop--r { right: calc(6% + var(--t) * .4); }
+  #hr-{{ sid }} .hr__rack-base { left: calc(var(--t) * -2.5); right: calc(var(--t) * -2.5); bottom: 16px; }
+  #hr-{{ sid }} .hr__rack-wheel {
+    position: absolute; bottom: 2px; width: 13px; height: 13px; border-radius: 50%;
+    background: radial-gradient(circle, var(--rk-light) 0 22%, #2c2622 27% 100%);
+  }
+  #hr-{{ sid }} .hr__rack-wheel--l { left: calc(var(--t) * -2.5); }
+  #hr-{{ sid }} .hr__rack-wheel--r { right: calc(var(--t) * -2.5); }
+
+  /* ---------- Fixed rack for the sliding rail ----------
+     When the garments slide (phones, crowded tablets), the rod stays put
+     across the full width and only the garments move under it. */
+  #hr-{{ sid }} .hr__mrack {
+    --t: {{ section.settings.rod_thickness }}px;
+    display: none; position: absolute; left: 0; right: 0; top: 0; height: 0;
+    z-index: 6; /* over the hangers: hooks curl over the rod */
+    pointer-events: none;
+    filter: drop-shadow(0 3px 3px rgba(40, 22, 8, .22));
+  }
+  #hr-{{ sid }} .hr__stage.is-swipe .hr__mrack { display: block; }
+  #hr-{{ sid }} .hr__stage.is-swipe .hr__rack { display: none; }
+  #hr-{{ sid }} .hr__mrack-rod {
+    position: absolute; left: 0; right: 0;
+    top: calc(18px - var(--t) / 2);
+    height: calc(var(--t) * 2.2);
+    background: linear-gradient(180deg, {{ rk_high }} 0%, {{ rk_light }} 22%, {{ rk_base }} 70%, {{ rk_dark }} 100%);
+    box-shadow: inset 0 -1px 0 rgba(0,0,0,.12);
+  }
+  /* Bars from the rod up to the header (the section's top edge) */
+  #hr-{{ sid }} .hr__mrack-drop {
+    position: absolute; top: calc(18px - var(--hr-drop-h, 2000px)); height: var(--hr-drop-h, 2000px);
+    width: max(4px, calc(var(--t) * 1.3));
+    background: linear-gradient(90deg, {{ rk_dark }}, {{ rk_light }} 40%, {{ rk_base }} 75%, {{ rk_dark }});
+  }
+  #hr-{{ sid }} .hr__mrack-drop--l { left: 6%; }
+  #hr-{{ sid }} .hr__mrack-drop--r { right: 6%; }
+
+  #hr-{{ sid }} .hr__track img { -webkit-user-drag: none; user-select: none; }
+  #hr-{{ sid }} .hr__track { user-select: none; -webkit-user-select: none; }
+
+  #hr-{{ sid }} .hr__item {
+    position: relative; flex: 0 0 auto;
+    width: var(--hr-side-w); height: var(--hr-h);
+    /* Front width = real shape of the front photo at full garment height */
+    --hr-fw: calc((var(--hr-h) - var(--hr-top)) * var(--fr, .714));
+    translate: 0 var(--drop, 0px); /* follows the curve of the rail */
+    transition: width var(--hr-speed) var(--hr-ease), translate var(--hr-speed) var(--hr-ease);
+    contain: layout style; /* a garment's inside never re-lays out its neighbours */
+    cursor: pointer; outline: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #hr-{{ sid }} .hr__item:focus-visible .hr__views { outline: 2px dashed rgba(0,0,0,.35); outline-offset: 4px; }
+  /* Hovered garment comes out of the wardrobe: turns to the front and
+     the garments on both sides slide away to make room. */
+  #hr-{{ sid }} .hr__item.is-active { width: calc(var(--hr-fw) + var(--hr-open) * 2); z-index: 3; }
+  /* On the rack the others squeeze together, so the rack never changes size */
+  #hr-{{ sid }} .hr__stage.has-active .hr__item:not(.is-active) { width: var(--hr-side-w-sq, var(--hr-side-w)); }
+  /* While sizes are worked out (first load, resize, turning the screen) nothing animates */
+  #hr-{{ sid }} .hr__stage.is-fitting .hr__item,
+  #hr-{{ sid }} .hr__stage.is-fitting .hr__view { transition: none !important; }
+
+  /* Swing pivots at the hook on the rail */
+  #hr-{{ sid }} .hr__swing {
+    position: absolute; inset: 0;
+    transform-origin: 50% 18px;
+    transform: rotate(var(--push, 0deg));
+    transition: transform .9s var(--hr-ease);
+  }
+  #hr-{{ sid }} .hr__item.is-swinging .hr__swing { animation: hr-swing-{{ sid }} 1.1s var(--hr-ease); }
+  @keyframes hr-swing-{{ sid }} {
+    0% { transform: rotate(0); } 25% { transform: rotate(2.4deg); }
+    55% { transform: rotate(-1.4deg); } 80% { transform: rotate(.6deg); } 100% { transform: rotate(0); }
+  }
+
+  #hr-{{ sid }} .hr__hook {
+    position: absolute; left: 50%; top: 8px; width: 22px; height: 34px; /* curl wraps over the thicker wooden rod */
+    transform: translateX(-50%); z-index: 2; pointer-events: none;
+  }
+
+  #hr-{{ sid }} .hr__views {
+    position: absolute; left: 0; right: 0; top: var(--hr-top); bottom: 0;
+    perspective: 1100px; pointer-events: none;
+  }
+  #hr-{{ sid }} .hr__view {
+    position: absolute; inset: 0;
+    display: flex; justify-content: center; align-items: flex-start;
+    {%- if section.settings.no_crop %}
+    overflow: visible; /* full photo shows; extra canvas overlaps the neighbour */
+    {%- else %}
+    overflow: hidden;
+    {%- endif %}
+    backface-visibility: hidden;
+    transition: opacity calc(var(--hr-speed) * .7) var(--hr-ease), transform var(--hr-speed) var(--hr-ease), translate .6s var(--hr-ease);
+  }
+  /* Both views always use the full garment height, so side and front match exactly */
+  #hr-{{ sid }} .hr__view img,
+  #hr-{{ sid }} .hr__view svg {
+    height: 100%; width: auto; max-width: none; flex: 0 0 auto;
+    object-fit: contain; object-position: top center; display: block;
+  }
+  /* Photos with their own hanger: each photo is moved up/down so the top of
+     its hook rests on the rod (the hook position is found in the photo). */
+  #hr-{{ sid }} .hr__view.is-aligned {
+    translate: 0 calc(var(--hr-hook-target) - var(--hook-y, 0) * (var(--hr-h) - var(--hr-top)));
+  }
+  #hr-{{ sid }} .hr__view--side  { opacity: 1; transform: rotateY(0deg); }
+  #hr-{{ sid }} .hr__view--front { opacity: 0; transform: rotateY(-75deg) scale(.96); }
+  #hr-{{ sid }} .hr__item.is-active .hr__view--side  { opacity: 0; transform: rotateY(75deg) scale(.96); }
+  #hr-{{ sid }} .hr__item.is-active .hr__view--front { opacity: 1; transform: rotateY(0deg) scale(1); }
+  #hr-{{ sid }} .hr__view--front { left: 50%; right: auto; width: var(--hr-fw); margin-left: calc(var(--hr-fw) / -2); }
+
+  #hr-{{ sid }} .hr__badge {
+    position: absolute; left: 50%; top: 52px; z-index: 4;
+    transform: translateX(-50%) rotate(-4deg);
+    background: #111; color: #fff; white-space: nowrap;
+    font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    padding: 4px 7px; border-radius: 2px; line-height: 1;
+    box-shadow: 0 3px 6px rgba(0,0,0,.2);
+    transition: translate var(--hr-speed) var(--hr-ease);
+  }
+  #hr-{{ sid }} .hr__badge::before {
+    content: ""; position: absolute; left: 50%; top: -9px; width: 1px; height: 9px; background: #111;
+  }
+  #hr-{{ sid }} .hr__badge--light { background: #fff; color: #111; outline: 1px solid rgba(0,0,0,.18); }
+  {%- if section.settings.image_style == 'cutout' -%}
+  #hr-{{ sid }} .hr__view { filter: drop-shadow(0 14px 14px rgba(0,0,0,.16)); }
+  {%- else -%}
+  /* White photo backgrounds are keyed out (made transparent) by the SVG
+     filter below until the script has made a transparent copy of the photo
+     (.is-keyed), so garments overlap as solid fabric, not see-through. */
+  #hr-{{ sid }} .hr__view img:not(.is-keyed) { filter: url(#hr-key-{{ sid }}); }
+  {%- endif -%}
+  #hr-{{ sid }} .hr__ph { width: 100%; height: 100%; display: block; }
+  #hr-{{ sid }} .hr__badge--light::before { background: #fff; }
+  #hr-{{ sid }} .hr__badge--accent { background: {{ section.settings.accent }}; }
+  #hr-{{ sid }} .hr__badge--accent::before { background: {{ section.settings.accent }}; }
+  /* Moved with translate (not top), so it never forces a re-layout */
+  #hr-{{ sid }} .hr__item.is-active .hr__badge { translate: 0 10px; }
+
+  #hr-{{ sid }} .hr__footer { text-align: center; margin-top: var(--hr-footer-gap); position: relative; z-index: 3; }
+  /* Title keeps a fixed height (even when empty) so the button never moves */
+  #hr-{{ sid }} .hr__title {
+    display: block !important; box-sizing: content-box;
+    margin: 0 auto 20px; padding: 0 16px; max-width: 100%;
+    font-size: 28px; font-weight: 600; letter-spacing: .01em; font-family: Branch, sans-serif!important;
+    line-height: 1.3 !important; height: 1.3em; overflow: hidden;
+    white-space: nowrap; text-overflow: ellipsis;
+    transition: opacity .25s ease, transform .25s ease;
+  }
+  #hr-{{ sid }} .hr__title.is-changing { opacity: 0; transform: translateY(4px); }
+  /* Pill button with arrow + yellow circle */
+  #hr-{{ sid }} .hr__btn {
+    position: relative; isolation: isolate; overflow: hidden;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 62px; padding: 0 26px 0 34px;
+    border: 1px solid #3a3026; border-radius: 999px;
+    background: transparent; color: #3a3026;
+    font-size: 15px; font-weight: 400; line-height: 1; text-decoration: none; white-space: nowrap;
+  }
+  #hr-{{ sid }} .hr__btn::before {
+    content: ""; position: absolute; z-index: -1;
+    top: 50%; right: 8px; width: 46px; height: 46px; margin-top: -23px;
+    border-radius: 999px; background: {{ section.settings.button_circle }};
+    transition: width .55s cubic-bezier(.22, .8, .24, 1);
+  }
+  #hr-{{ sid }} .hr__btn:hover::before { width: calc(100% - 16px); }
+  #hr-{{ sid }} .hr__btn-arrow { display: block; width: 46px; height: 12px; transition: transform .45s cubic-bezier(.22, .8, .24, 1); }
+  #hr-{{ sid }} .hr__btn:hover .hr__btn-arrow { transform: translateX(5px); }
+  #hr-{{ sid }} .hr__btn:focus-visible { outline: 2px solid #3a3026; outline-offset: 3px; }
+
+  /* ---------- Sway wrapper (entrance drop + breeze), pivots at the hook ---------- */
+  #hr-{{ sid }} .hr__sway { position: absolute; inset: 0; transform-origin: 50% 18px; will-change: transform; }
+
+  /* Entrance: garments drop onto the rail one by one, text fades up (the rail itself stays still) */
+  #hr-{{ sid }}.hr--anim .hr__sway { opacity: 0; }
+  #hr-{{ sid }}.hr--anim .hr__eyebrow,
+  #hr-{{ sid }}.hr--anim .hr__footer { opacity: 0; transform: translateY(14px); transition: opacity .9s ease, transform .9s var(--hr-ease); }
+  #hr-{{ sid }}.hr--anim.is-in .hr__eyebrow { opacity: 1; transform: none; }
+  #hr-{{ sid }}.hr--anim.is-in .hr__footer { opacity: 1; transform: none; transition-delay: calc(.9s + var(--hr-n, 7) * 90ms); }
+  #hr-{{ sid }}.hr--anim.is-in .hr__sway {
+    animation: hr-drop-{{ sid }} 1.5s cubic-bezier(.3, .7, .3, 1) both;
+    animation-delay: calc(.55s + var(--i, 0) * 90ms);
+  }
+  @keyframes hr-drop-{{ sid }} {
+    0%   { opacity: 0; transform: translateY(-70px) rotate(0); }
+    35%  { opacity: 1; transform: translateY(0) rotate(0); }
+    52%  { transform: rotate(3.2deg); }
+    68%  { transform: rotate(-2deg); }
+    82%  { transform: rotate(.9deg); }
+    92%  { transform: rotate(-.35deg); }
+    100% { opacity: 1; transform: none; }
+  }
+  /* After landing, the drop animation is switched off so it never replays */
+  #hr-{{ sid }} .hr__sway.is-landed,
+  #hr-{{ sid }}.hr--anim.is-in .hr__sway.is-landed { opacity: 1; animation: none; }
+
+  /* Breeze: a slow gust travels along the rack; fabric trails behind the hanger */
+  #hr-{{ sid }} .hr__sway.is-landed.is-breeze,
+  #hr-{{ sid }}.hr--anim.is-in .hr__sway.is-landed.is-breeze { animation: hr-breeze-{{ sid }} 3.6s ease-in-out both; }
+  #hr-{{ sid }} .hr__sway.is-breeze .hr__views { transform-origin: 50% 0; animation: hr-flutter-{{ sid }} 3.6s .18s ease-in-out both; }
+  @keyframes hr-breeze-{{ sid }} {
+    0%   { transform: rotate(0); }
+    20%  { transform: rotate(calc(var(--amp, 3) * 1deg)); }
+    42%  { transform: rotate(calc(var(--amp, 3) * -.6deg)); }
+    62%  { transform: rotate(calc(var(--amp, 3) * .32deg)); }
+    80%  { transform: rotate(calc(var(--amp, 3) * -.12deg)); }
+    100% { transform: rotate(0); }
+  }
+  @keyframes hr-flutter-{{ sid }} {
+    0%, 100% { transform: none; }
+    22% { transform: skewX(calc(var(--amp, 3) * -.9deg)) scaleX(.985); }
+    45% { transform: skewX(calc(var(--amp, 3) * .55deg)); }
+    66% { transform: skewX(calc(var(--amp, 3) * -.25deg)); }
+  }
+
+  /* ---------- Mobile only: tapped garment flips like a card ---------- */
+  @keyframes hr-flip-{{ sid }} {
+    0%    { transform: perspective(900px) rotateY(0deg); }
+    49.9% { transform: perspective(900px) rotateY(90deg); }
+    50%   { transform: perspective(900px) rotateY(-90deg); }
+    100%  { transform: perspective(900px) rotateY(0deg); }
+  }
+
+  @media (max-width: 989px) {
+    #hr-{{ sid }} .hr__eyebrow { margin-bottom: 20px; }
+  }
+  @media (max-width: 749px) {
+    #hr-{{ sid }} { padding-top: {{ section.settings.padding_top | times: 0.6 | round }}px; padding-bottom: {{ section.settings.padding_bottom | times: 0.6 | round }}px; }
+    #hr-{{ sid }} .hr__eyebrow { margin-bottom: 14px; padding-inline: 16px; letter-spacing: .16em; }
+    #hr-{{ sid }} .hr__btn { height: 52px; padding: 0 20px 0 26px; font-size: 14px; }
+    #hr-{{ sid }} .hr__btn::before { width: 38px; height: 38px; margin-top: -19px; right: 7px; }
+    #hr-{{ sid }} .hr__btn:hover::before { width: calc(100% - 14px); }
+    #hr-{{ sid }} .hr__btn-arrow { width: 38px; }
+    #hr-{{ sid }} {
+      --hr-side-w: {{ section.settings.cloth_gap | divided_by: 2 | plus: section.settings.spacing_mobile }}px;
+      --hr-h: {{ section.settings.garment_height_mobile | times: 1.15 | round }}px;
+      --hr-open: {{ section.settings.hover_space | times: 0.5 | round }}px;
+      --hr-footer-gap: {{ section.settings.footer_gap | times: 0.6 | round }}px;
+    }
+    #hr-{{ sid }} .hr__row { padding-top: 0; padding-bottom: calc(16px + var(--hr-sag) + var(--hr-rack-room)); }
+    #hr-{{ sid }} .hr__eyebrow { font-size: 9px; gap: 10px; }
+    #hr-{{ sid }} .hr__title { font-size: 22px; }
+  }
+  @media (max-width: 749px) and (prefers-reduced-motion: no-preference) {
+    /* The views swap at the half-way point, while the garment is edge-on */
+    #hr-{{ sid }} .hr__view { transform: none !important; transition: opacity 0s linear .28s, translate .6s var(--hr-ease); }
+    #hr-{{ sid }} .hr__item.is-flipping .hr__views { animation: hr-flip-{{ sid }} .56s cubic-bezier(.45, 0, .55, 1); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    #hr-{{ sid }} { --hr-speed: 1ms; }
+    #hr-{{ sid }} .hr__view { transition: none; }
+    #hr-{{ sid }} .hr__item.is-swinging .hr__swing,
+    #hr-{{ sid }} .hr__sway,
+    #hr-{{ sid }} .hr__sway .hr__views { animation: none !important; opacity: 1 !important; }
+    #hr-{{ sid }}.hr--anim .hr__eyebrow,
+    #hr-{{ sid }}.hr--anim .hr__footer { transform: none; opacity: 1; transition: none; }
+  }
+</style>
+
+<section id="hr-{{ sid }}" class="hr{% if section.settings.entrance %} hr--anim{% endif %}" style="--hr-n: {{ section.blocks.size }};" aria-label="{{ section.settings.eyebrow_left | escape }}">
+  {%- if section.settings.eyebrow_left != blank or section.settings.eyebrow_right != blank -%}
+    <p class="hr__eyebrow">
+      {%- if section.settings.eyebrow_left != blank -%}<strong>{{ section.settings.eyebrow_left }}</strong>{%- endif -%}
+      {%- if section.settings.eyebrow_left != blank and section.settings.eyebrow_right != blank -%}<i></i>{%- endif -%}
+      {%- if section.settings.eyebrow_right != blank -%}<span>{{ section.settings.eyebrow_right }}</span>{%- endif -%}
+    </p>
+  {%- endif -%}
+
+  {%- if section.settings.image_style != 'cutout' -%}
+    {%- liquid
+      assign key_c = 1.0 | divided_by: key_t
+      assign key_k = key_c | divided_by: 3.0 | times: -1
+    -%}
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+      <filter id="hr-key-{{ sid }}" color-interpolation-filters="sRGB">
+        <feColorMatrix in="SourceGraphic" type="matrix" result="key"
+          values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  {{ key_k }} {{ key_k }} {{ key_k }} 0 {{ key_c }}" />
+        <feComposite in="key" in2="SourceGraphic" operator="in" />
+      </filter>
+    </svg>
+  {%- endif -%}
+
+  <hanging-rack
+    class="hr__stage"
+    data-top="{% if section.settings.show_hook %}42{% else %}0{% endif %}"
+    data-height="{{ section.settings.garment_height }}"
+    data-height-mobile="{{ section.settings.garment_height_mobile }}"
+    data-spacing="{{ section.settings.spacing }}"
+    data-spacing-mobile="{{ section.settings.spacing_mobile }}"
+    data-extra="{{ section.settings.cloth_gap }}"
+    data-open="{{ section.settings.hover_space }}"
+    data-sag="{% if rack_on %}0{% else %}{{ section.settings.rail_bend }}{% endif %}"
+    data-rack="{{ rack_on }}"
+    data-layout="{{ section.settings.small_layout }}"
+    data-mobile-layout="{{ section.settings.mobile_layout }}"
+    data-cutout="{% if section.settings.image_style == 'cutout' %}true{% else %}false{% endif %}"
+    data-key="{{ key_t }}"
+    data-align="{{ section.settings.align_hooks }}"
+    data-max-vh="{{ section.settings.max_screen_height }}"
+    data-breeze="{{ section.settings.breeze }}"
+    data-breeze-every="{{ section.settings.breeze_every }}"
+    data-breeze-strength="{{ section.settings.breeze_strength }}"
+  >
+    {%- liquid
+      assign sag = section.settings.rail_bend
+      assign rail_h = sag | times: 2 | plus: 30
+      assign rail_mid = sag | times: 2 | plus: 18
+    -%}
+    {%- liquid
+      # Layers of the rod, bottom to top: colour, thickness, vertical offset, dash (wood grain)
+      case section.settings.rail_finish
+        when 'color'
+          # Built from one colour (default #f0d68e, the button circle's soft gold)
+          assign rc = section.settings.rod_color
+          assign c_edge = rc | color_darken: 18
+          assign c_base = rc | color_darken: 6
+          assign c_mid = rc
+          assign c_grain = rc | color_darken: 12
+          assign c_high = rc | color_lighten: 10
+          assign rod = c_edge | append: '|11|0.8|,' | append: c_base | append: '|10|0|,' | append: c_mid | append: '|7|-0.6|,' | append: c_grain | append: '|1|1.8|60 14 110 22 40 9,' | append: c_high | append: '|2|-2.4|'
+        when 'chrome'
+          assign rod = '#5e5e5e|7|0.6|,#9a9a9a|6|0|,#d4d4d4|4|-0.4|,#f8f8f8|1.6|-1.4|'
+        when 'oak'
+          assign rod = '#8a5a2b|11|0.8|,#b98349|10|0|,#cf9d62|7|-0.6|,#a8723c|1|1.8|60 14 110 22 40 9,#e6c08c|2|-2.4|'
+        else
+          assign rod = '#3e2412|11|0.8|,#6b4024|10|0|,#8a5631|7|-0.6|,#5a341b|1|1.8|60 14 110 22 40 9,#b98352|2|-2.4|'
+      endcase
+      assign rod_layers = rod | split: ','
+    -%}
+    {%- unless rack_on -%}
+    <svg class="hr__rail" height="{{ rail_h }}" viewBox="0 0 1000 {{ rail_h }}" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      {%- for layer in rod_layers -%}
+        {%- assign l = layer | split: '|' -%}
+        {%- assign rod_scale = section.settings.rod_thickness | divided_by: 10.0 -%}
+        {%- assign dy = l[2] | times: rod_scale | round: 2 -%}
+        {%- assign sw = l[1] | times: rod_scale | at_least: 0.6 | round: 2 -%}
+        {%- assign y0 = 18 | plus: dy -%}
+        {%- assign ym = rail_mid | plus: dy -%}
+        <path data-dy="{{ dy }}" d="M0 {{ y0 }} Q500 {{ ym }} 1000 {{ y0 }}" fill="none" stroke="{{ l[0] }}" stroke-width="{{ sw }}" stroke-linecap="round"{% if l[3] != blank %} stroke-dasharray="{{ l[3] | replace: ' ', ',' }}"{% endif %} vector-effect="non-scaling-stroke" />
+      {%- endfor -%}
+    </svg>
+    {%- endunless -%}
+
+    {%- if rack_on -%}
+      <div class="hr__mrack" aria-hidden="true">
+        <span class="hr__mrack-drop hr__mrack-drop--l"></span>
+        <span class="hr__mrack-drop hr__mrack-drop--r"></span>
+        <span class="hr__mrack-rod"></span>
+      </div>
+    {%- endif -%}
+
+    <div class="hr__track">
+      <div class="hr__row" role="list">
+      {%- if rack_on -%}
+        <div class="hr__rack" aria-hidden="true">
+          <span class="hr__rack-drop hr__rack-drop--l"></span>
+          <span class="hr__rack-drop hr__rack-drop--r"></span>
+          <!--<span class="hr__rack-post hr__rack-post--l"></span>
+          <span class="hr__rack-post hr__rack-post--r"></span>
+          <span class="hr__rack-base"></span>
+          <span class="hr__rack-wheel hr__rack-wheel--l"></span>
+          <span class="hr__rack-wheel hr__rack-wheel--r"></span>-->
+          <span class="hr__rack-rod"></span>
+        </div>
+      {%- endif -%}
+      {%- for block in section.blocks -%}
+        {%- liquid
+          assign p = block.settings.product
+          assign title = block.settings.title
+          if title == blank and p != blank
+            assign title = p.title
+          endif
+          if title == blank
+            assign title = 'Product name'
+          endif
+          assign front = block.settings.front_image
+          if front == blank and p != blank
+            assign front = p.featured_media.preview_image
+          endif
+          assign side = block.settings.side_image
+          if side == blank
+            assign side = front
+          endif
+          assign ph_colors = '#1f1f21,#a6a6a3,#2b2b2d,#24503a,#d6cab3,#9a6b77,#e4e2db' | split: ','
+          assign ph_i = forloop.index0 | modulo: 7
+          assign ph_color = ph_colors[ph_i]
+          assign fr = 0.714
+          if front != blank
+            assign fr = front.aspect_ratio
+          endif
+        -%}
+        <div
+          class="hr__item"
+          role="listitem"
+          tabindex="0"
+          data-title="{{ title | escape }}"
+          aria-label="{{ title | escape }}"
+          style="--fr: {{ fr }}; --i: {{ forloop.index0 }};"
+          {{ block.shopify_attributes }}
+        >
+          <div class="hr__sway">
+          <div class="hr__swing">
+            {%- if section.settings.show_hook -%}
+              <svg class="hr__hook" viewBox="0 0 22 34" fill="none" aria-hidden="true">
+                <path d="M11 33V16c0-2 1.6-3 3.4-4.2C16.6 10.4 18 8.8 18 6.4 18 3 15 .9 11.6.9 8 .9 5.2 3.3 5.2 6.4" stroke="{% if section.settings.rail_finish == 'chrome' %}#4f4f4f{% elsif section.settings.rail_finish == 'color' %}{{ section.settings.rod_color | color_darken: 30 }}{% else %}#a57c3c{% endif %}" stroke-width="1.8" stroke-linecap="round" shape-rendering="geometricPrecision"/>
+              </svg>
+            {%- endif -%}
+
+            {%- if block.settings.badge != blank -%}
+              <span class="hr__badge hr__badge--{{ block.settings.badge_style }}">{{ block.settings.badge }}</span>
+            {%- endif -%}
+
+            <div class="hr__views">
+              <div class="hr__view hr__view--side"{% if side != blank %} data-probe="{{ side | image_url: width: 240 }}"{% endif %}>
+                {%- if side != blank -%}
+                  {{ side | image_url: width: 900 | image_tag: loading: 'lazy', alt: title, sizes: '(max-width: 749px) 240px, 400px', widths: '300, 500, 700, 900' }}
+                {%- else -%}
+                  <svg class="hr__ph" viewBox="0 0 110 420" preserveAspectRatio="xMidYMin meet" aria-hidden="true"><path d="M42 6 Q55 0 68 6 L80 90 L79 400 Q55 410 31 400 L30 90Z" fill="{{ ph_color }}"/><path d="M55 8 L53 396" stroke="rgba(0,0,0,.18)" stroke-width="2"/></svg>
+                {%- endif -%}
+              </div>
+              <div class="hr__view hr__view--front"{% if front != blank %} data-probe="{{ front | image_url: width: 240 }}"{% endif %}>
+                {%- if front != blank -%}
+                  {{ front | image_url: width: 1200 | image_tag: loading: 'lazy', alt: title, sizes: '(max-width: 749px) 320px, 500px', widths: '400, 600, 900, 1200' }}
+                {%- else -%}
+                  <svg class="hr__ph" viewBox="0 0 300 420" preserveAspectRatio="xMidYMin meet" aria-hidden="true"><path d="M112 8 Q150 -4 188 8 L268 58 L286 240 L250 246 L238 120 L236 400 Q150 414 64 400 L62 120 L50 246 L14 240 L32 58Z" fill="{{ ph_color }}"/><path d="M118 8 Q150 60 182 8" fill="none" stroke="rgba(0,0,0,.25)" stroke-width="3"/><path d="M100 250 H200 V330 H100Z" fill="rgba(0,0,0,.08)"/></svg>
+                {%- endif -%}
+              </div>
+            </div>
+          </div>
+          </div>
+        </div>
+      {%- endfor -%}
+      </div>
+    </div>
+
+    <div class="hr__footer">
+      {%- if section.settings.button_label != blank -%}
+        <a class="hr__btn" href="{{ section.settings.button_link | default: routes.all_products_collection_url }}">
+          <span>{{ section.settings.button_label }}</span>
+          <svg class="hr__btn-arrow" viewBox="0 0 46 12" fill="none" aria-hidden="true"><path d="M0 6H44M38.5 1 44 6l-5.5 5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+      {%- endif -%}
+    </div>
+  </hanging-rack>
+</section>
+
+<script>
+  (() => {
+    if (customElements.get('hanging-rack')) return;
+
+    // Same curve as the CSS easing (--hr-ease), so the slider scroll and the
+    // garment opening move together as one.
+    const bezier = (x1, y1, x2, y2) => {
+      const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+      const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+      const sx = (t) => ((ax * t + bx) * t + cx) * t;
+      const sy = (t) => ((ay * t + by) * t + cy) * t;
+      const dx = (t) => (3 * ax * t + 2 * bx) * t + cx;
+      return (x) => {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        let t = x;
+        for (let i = 0; i < 8; i++) {
+          const e = sx(t) - x;
+          if (Math.abs(e) < 1e-5) return sy(t);
+          const d = dx(t);
+          if (Math.abs(d) < 1e-6) break;
+          t -= e / d;
+        }
+        let lo = 0, hi = 1;
+        t = x;
+        while (hi - lo > 1e-5) { if (sx(t) < x) lo = t; else hi = t; t = (lo + hi) / 2; }
+        return sy(t);
+      };
+    };
+    const EASE = bezier(0.22, 0.8, 0.24, 1);
+    const SPEED = 700; // matches --hr-speed
+
+    const loadImage = (src) => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+    const ratio = (it) => parseFloat(it.style.getPropertyValue('--fr')) || 0.714;
+
+    customElements.define('hanging-rack', class extends HTMLElement {
+      connectedCallback() {
+        this.items = Array.from(this.querySelectorAll('.hr__item'));
+        this.titleEl = this.querySelector('.hr__title');
+        this.track = this.querySelector('.hr__track');
+        this.current = -1; // nothing turned to the front until hovered
+        this.pending = -1;
+        this.urls = [];
+        this.desktop = window.matchMedia('(min-width: 750px)');
+        this.coarse = window.matchMedia('(pointer: coarse)').matches;
+        this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        this.bindPointer();
+        this.initMotion();
+        this.alignHooks();
+        this.keyImages();
+
+        // Auto-fit to the screen width. Only a real change of width (or a big
+        // change of height) fits again, so a phone's address bar sliding in
+        // and out while scrolling never makes the garments jump.
+        this.fit();
+        this._roW = Math.round(this.clientWidth);
+        this.ro = new ResizeObserver((entries) => {
+          const w = Math.round(entries[0].contentRect.width);
+          if (w && w !== this._roW) { this._roW = w; this.scheduleFit(); }
+        });
+        this.ro.observe(this);
+        this._onWinResize = () => {
+          if (Math.abs(window.innerHeight - (this._vh || 0)) > (this.coarse ? 160 : 30)) this.scheduleFit();
+        };
+        window.addEventListener('resize', this._onWinResize, { passive: true });
+        // Header logo / fonts can change heights after load: measure again
+        this._onLoad = () => { this.fitDrops(); this.scheduleFit(); };
+        window.addEventListener('load', this._onLoad, { once: true });
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready.then(() => { if (this.isConnected) this.scheduleFit(); });
+        }
+
+        // Theme editor: selecting a block turns it to the front
+        this._onSelect = (e) => {
+          const i = this.items.indexOf(e.target);
+          if (i > -1) { this.activate(i); this.centerOn(i, true); }
+        };
+        document.addEventListener('shopify:block:select', this._onSelect);
+      }
+
+      disconnectedCallback() {
+        clearTimeout(this._firstGust);
+        clearInterval(this._gustTimer);
+        clearTimeout(this._hoverT);
+        clearTimeout(this._leaveT);
+        clearTimeout(this._se);
+        clearTimeout(this._t);
+        cancelAnimationFrame(this._raf);
+        cancelAnimationFrame(this._fitRaf);
+        if (this.io) this.io.disconnect();
+        if (this.ro) this.ro.disconnect();
+        window.removeEventListener('resize', this._onWinResize);
+        window.removeEventListener('load', this._onLoad);
+        document.removeEventListener('click', this._onDocClick);
+        document.removeEventListener('shopify:block:select', this._onSelect);
+        this.urls.forEach((u) => URL.revokeObjectURL(u));
+        this.urls = [];
+      }
+
+      /* ---------- Mouse, touch and keyboard ----------
+         Mouse: hover opens a garment, after a short pause, and only when the
+         mouse itself moves (garments sliding under a still cursor are
+         ignored, so two garments never fight over the hover).
+         Touch: tap opens. Works on hybrid devices (touch laptops, iPads with
+         a trackpad), because each event says what kind of pointer it is. */
+      bindPointer() {
+        const t = this.track;
+        this.addEventListener('pointerdown', (e) => {
+          this._ptype = e.pointerType;
+          this._downAt = Date.now();
+        }, true);
+
+        this.items.forEach((item, i) => {
+          item.addEventListener('click', () => {
+            if (this._ptype === 'mouse') return; // the mouse opens garments by hovering
+            this.onTap(i);
+          });
+          item.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            this.onTap(i);
+          });
+          item.addEventListener('focus', () => {
+            if (Date.now() - (this._downAt || 0) < 800) return; // focus from a tap/click
+            this.activate(i);
+          });
+          // Swing / flip classes come off when they finish, so they restart cleanly
+          item.addEventListener('animationend', (e) => {
+            if (e.animationName.indexOf('hr-swing') === 0) item.classList.remove('is-swinging');
+            else if (e.animationName.indexOf('hr-flip') === 0) item.classList.remove('is-flipping');
+          });
+        });
+
+        t.addEventListener('pointermove', (e) => {
+          if (e.pointerType !== 'mouse') return;
+          this._ptype = 'mouse';
+          if (e.clientX === this._px && e.clientY === this._py) return; // garments moved, the mouse did not
+          this._px = e.clientX;
+          this._py = e.clientY;
+          clearTimeout(this._leaveT);
+          const it = e.target.closest ? e.target.closest('.hr__item') : null;
+          const i = it ? this.items.indexOf(it) : -1;
+          if (i < 0 || i === this.current) {
+            this.pending = -1;
+            clearTimeout(this._hoverT);
+            return;
+          }
+          if (i === this.pending) return;
+          this.pending = i;
+          clearTimeout(this._hoverT);
+          this._hoverT = setTimeout(() => {
+            this.pending = -1;
+            this.activate(i);
+          },this.current < 0 ? 40 : 90);
+        });
+        t.addEventListener('pointerleave', (e) => {
+          if (e.pointerType !== 'mouse' || this.phoneSlide) return;
+          clearTimeout(this._hoverT);
+          this.pending = -1;
+          this._leaveT = setTimeout(() => this.deactivate(), 140);
+        });
+
+        // Phone slider: follow the finger, then settle on the nearest garment
+        t.addEventListener('touchstart', () => { this._touching = true; this.stopScroll(); }, { passive: true });
+        const release = () => { this._touching = false; this.queueSlideEnd(); };
+        t.addEventListener('touchend', release, { passive: true });
+        t.addEventListener('touchcancel', release, { passive: true });
+        t.addEventListener('wheel', () => this.stopScroll(), { passive: true });
+        t.addEventListener('scroll', () => { if (!this._scrolling) this.queueSlideEnd(); }, { passive: true });
+        t.addEventListener('dragstart', (e) => e.preventDefault());
+
+        // Tap outside the rack turns the garment back
+        this._onDocClick = (e) => {
+          if (!this.phoneSlide && this.current > -1 && !this.contains(e.target)) this.deactivate();
+        };
+        document.addEventListener('click', this._onDocClick);
+      }
+
+      /* ---------- Hangers in the photos rest on the rod ----------
+         Each photo is read once (a small copy): the first row from the top
+         that holds the hanger hook is found, and the photo is shifted so
+         that row sits on top of the rod. Only when the section's own hook
+         is off, i.e. the photos bring their own hangers. */
+      alignHooks() {
+        if ((+this.dataset.top || 0) !== 0 || this.dataset.align === 'false') return;
+        const cutout = this.dataset.cutout === 'true';
+        this.querySelectorAll('.hr__view[data-probe]').forEach((view) => {
+          loadImage(view.dataset.probe).then((img) => {
+            try {
+              const w = img.naturalWidth, h = img.naturalHeight;
+              if (!w || !h) return;
+              const c = document.createElement('canvas');
+              c.width = w; c.height = h;
+              const ctx = c.getContext('2d', { willReadFrequently: true });
+              ctx.drawImage(img, 0, 0);
+              const px = ctx.getImageData(0, 0, w, h).data;
+              const limit = Math.floor(h * 0.4); // the hook is always in the top part
+              for (let y = 0; y < limit; y++) {
+                let hits = 0;
+                for (let x = 0; x < w; x++) {
+                  const k = (y * w + x) * 4;
+                  const a = px[k + 3];
+                  const on = cutout ? a > 60 : a > 60 && (px[k] + px[k + 1] + px[k + 2]) / 3 < 215;
+                  if (on && ++hits >= 2) break;
+                }
+                if (hits >= 2) {
+                  view.style.setProperty('--hook-y', (y / h).toFixed(4));
+                  view.classList.add('is-aligned');
+                  return;
+                }
+              }
+            } catch (e) { /* photo could not be read: leave it where it is */ }
+          }).catch(() => {});
+        });
+      }
+
+      /* ---------- White backgrounds made transparent, once per photo ----------
+         The SVG filter that keys out the white is repainted on every frame
+         while garments move, which made hover and the breeze stutter. Each
+         photo is keyed once in a canvas (same formula as the filter), the
+         transparent copy replaces it, and the filter is switched off for it.
+         Photos are done one after another, so the page never freezes. If a
+         photo can't be read, it simply keeps the filter. */
+      keyImages() {
+        if (this.dataset.cutout === 'true') return;
+        const level = Math.max(0.02, parseFloat(this.dataset.key) || 0.06);
+        let chain = Promise.resolve();
+        this.querySelectorAll('.hr__view img').forEach((img) => {
+          const go = () => {
+            chain = chain
+              .then(() => new Promise((r) => setTimeout(r, 30)))
+              .then(() => this.keyImage(img, level))
+              .catch(() => {});
+          };
+          if (img.complete && img.naturalWidth) go();
+          else img.addEventListener('load', go, { once: true });
+        });
+      }
+
+      async keyImage(img, level) {
+        if (!this.isConnected || img.classList.contains('is-keyed')) return;
+        const pic = await loadImage(img.currentSrc || img.src);
+        const w = pic.naturalWidth, h = pic.naturalHeight;
+        if (!w || !h) return;
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(pic, 0, 0);
+        const data = ctx.getImageData(0, 0, w, h); // throws if the photo can't be read
+        const px = data.data;
+        const inv = 1 / level;
+        for (let k = 0; k < px.length; k += 4) {
+          const a = px[k + 3];
+          if (!a) continue;
+          const m = (1 - (px[k] + px[k + 1] + px[k + 2]) / 765) * inv;
+          if (m < 1) px[k + 3] = m <= 0 ? 0 : a * m;
+        }
+        ctx.putImageData(data, 0, 0);
+        const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+        if (!blob || !this.isConnected) return;
+        const url = URL.createObjectURL(blob);
+        this.urls.push(url);
+        const pre = new Image();
+        pre.src = url;
+        try { await pre.decode(); } catch (e) { /* swap anyway */ }
+        img.removeAttribute('srcset');
+        img.removeAttribute('sizes');
+        img.src = url;
+        try { await img.decode(); } catch (e) { /* swap anyway */ }
+        img.classList.add('is-keyed');
+      }
+
+      /* ---------- Entrance + breeze ---------- */
+      initMotion() {
+        this.root = this.closest('.hr');
+        this.sways = this.items.map((it) => it.querySelector('.hr__sway'));
+        this.visible = false;
+        this.gust = 0;
+
+        const animated = this.root && this.root.classList.contains('hr--anim') && !this.reduced;
+        this.sways.forEach((sw) => {
+          if (!animated) sw.classList.add('is-landed');
+          sw.addEventListener('animationend', (e) => {
+            if (e.target !== sw) return;
+            if (e.animationName.indexOf('hr-drop') === 0) sw.classList.add('is-landed');
+            if (e.animationName.indexOf('hr-breeze') === 0) sw.classList.remove('is-breeze');
+          });
+        });
+
+        const show = () => { if (this.root) this.root.classList.add('is-in'); };
+        if ('IntersectionObserver' in window) {
+          this.io = new IntersectionObserver((entries) => {
+            entries.forEach((en) => {
+              this.visible = en.isIntersecting;
+              if (en.isIntersecting) show();
+            });
+          }, { threshold: 0.2 });
+          this.io.observe(this);
+        } else { this.visible = true; show(); }
+        if (window.Shopify && Shopify.designMode) show();
+
+        if (this.dataset.breeze === 'true' && !this.reduced) {
+          const every = Math.max(3, +this.dataset.breezeEvery || 7) * 1000;
+          this._firstGust = setTimeout(() => {
+            this.breeze();
+            this._gustTimer = setInterval(() => this.breeze(), every);
+          }, 1600 + this.items.length * 90 + 2500);
+        }
+      }
+
+      breeze() {
+        if (!this.visible || document.hidden || this.current > -1 || this.matches(':hover')) return;
+        const strength = +this.dataset.breezeStrength || 3;
+        const fromLeft = this.gust++ % 2 === 0;
+        const n = this.sways.length;
+        this.sways.forEach((sw, i) => {
+          if (!sw.classList.contains('is-landed') || this.items[i].classList.contains('is-active')) return;
+          const order = fromLeft ? i : n - 1 - i;
+          const amp = strength * (0.7 + Math.random() * 0.6) * (fromLeft ? 1 : -1);
+          setTimeout(() => {
+            if (this.current > -1) return; // someone opened a garment meanwhile
+            sw.classList.remove('is-breeze');
+            void sw.offsetWidth;
+            sw.style.setProperty('--amp', amp.toFixed(2));
+            sw.classList.add('is-breeze');
+          }, order * 140 + Math.random() * 120);
+        });
+      }
+
+      scheduleFit() {
+        if (this._fitRaf) return;
+        this._fitRaf = requestAnimationFrame(() => {
+          this._fitRaf = 0;
+          if (this.isConnected) this.fit();
+        });
+      }
+
+      /* ---------- Fit every garment on screen, no scrolling ----------
+         Height stays as set (up to a share of the screen). The distance
+         between garments shrinks so that all of them, plus one opened
+         garment and its hover space, always fit the width. Only when they
+         would be squeezed too tight does the height come down. */
+      fit() {
+        const d = this.dataset;
+        const n = this.items.length;
+        if (!n) return;
+        const W = this.clientWidth;
+        if (!W) return;
+        const mobile = !this.desktop.matches;
+        const top = +d.top || 0;
+        // Screen height, kept steady: small changes (address bar) are ignored
+        const vhNow = window.innerHeight;
+        if (!this._vh || W !== this._lastW || Math.abs(vhNow - this._vh) > (this.coarse ? 160 : 30)) this._vh = vhNow;
+        const vh = this._vh;
+        const rack = d.rack === 'true';
+        // Spacing plus the extra breathing room between clothes
+        const extra = +d.extra || 0;
+        const maxStep = mobile ? (+d.spacingMobile || 40) + extra / 2 : (+d.spacing || 88) + extra;
+        const open = mobile ? Math.round((+d.open || 0) / 2) : +d.open || 0;
+        const minStep = mobile ? 8 : 12;
+        // Side room: the rack's base and wheels stick out past the posts
+        const pad = mobile ? (rack ? 30 : 12) : (W < 990 ? 24 : 32);
+        const fr = Math.max(0.3, ...this.items.map(ratio));
+        const layout = d.layout || 'auto';
+        const phoneSlide = mobile && d.mobileLayout !== 'fit';
+        const below = (+d.sag || 0) + (rack ? 46 : 0); // rail curve + rack base under the clothes
+
+        // Works out height, spacing and whether to slide, for a given width
+        const compute = (avail) => {
+          // Height: the setting (+15%). On desktop it scales with the screen
+          // width (designed at 1600px). Never taller than the screen leaves room for.
+          let h = mobile
+            ? (+d.heightMobile || 360) * 1.15
+            : (+d.height || 560) * 1.15 * Math.min(1.3, Math.max(0.6, W / 1600));
+          h = Math.min(h, vh * ((+d.maxVh || 90) / 100), Math.max(240, vh - 170));
+          // First view: header, garments, rack AND button visible without scrolling
+          if (!mobile) {
+            const docTop = this.getBoundingClientRect().top + window.scrollY;
+            const footer = this.querySelector('.hr__footer');
+            const footH = footer ? footer.offsetHeight + (parseFloat(getComputedStyle(footer).marginTop) || 0) : 0;
+            const room = (docTop < vh * 0.6 ? vh - docTop : vh - 40) - footH - below - 28;
+            h = Math.min(h, Math.max(300, room));
+          }
+          // The opened garment must always fit the width
+          h = Math.min(h, (avail - open * 2) / fr + top);
+
+          let fw = (h - top) * fr;
+          let step = n > 1 ? (avail - fw - open * 2) / (n - 1) : maxStep;
+
+          // Auto: first try making the garments up to 25% shorter so they fit
+          if (layout === 'auto' && n > 1 && step < fw * 0.1) {
+            const fwFit = (avail - open * 2) / (1 + 0.1 * (n - 1));
+            const hFit = fwFit / fr + top;
+            if (hFit >= h * 0.75) {
+              h = hFit;
+              fw = fwFit;
+              step = (avail - fw - open * 2) / (n - 1);
+            }
+          }
+          let swipe = false;
+          if (layout === 'swipe') swipe = W < 990 && step < maxStep;
+          else if (layout === 'auto') swipe = step < Math.max(minStep, fw * 0.1 - 0.5);
+
+          if (phoneSlide) {
+            // Phones: a proper slider; the open garment takes ~56% of the width
+            // and its neighbours peek in at both edges, so it's clear you can swipe
+            h = Math.min((+d.heightMobile || 360) * 1.15, vh * 0.62, (W * 0.56) / fr + top);
+            h = Math.max(h, 220);
+            fw = (h - top) * fr;
+            step = Math.max(maxStep, fw * 0.4);
+            swipe = n > 1 && (n - 1) * step + fw + open * 2 > avail;
+          } else if (swipe) {
+            step = maxStep;
+          } else {
+            if (step < minStep) {
+              step = minStep;
+              fw = avail - open * 2 - (n - 1) * minStep;
+              h = Math.max(140, fw / fr + top);
+            }
+            step = Math.min(step, maxStep);
+          }
+          return { h, fw, step, swipe };
+        };
+
+        // The outer garments are wider than their slot; the rack's posts sit
+        // just outside them. That room (R) is taken off the width, then sizes
+        // are worked out again until they settle.
+        let R = 0;
+        let res = compute(W - pad * 2);
+        if (rack) {
+          for (let k = 0; k < 4; k++) {
+            const nr = Math.max(0, res.fw * 0.4 - res.step / 2);
+            if (Math.abs(nr - R) < 1) { R = nr; break; }
+            R = nr;
+            res = compute(W - pad * 2 - R * 2);
+          }
+        }
+        const { h, swipe } = res;
+        const fwMax = (h - top) * fr;
+        let step = res.step;   // spacing at rest
+        let sq = res.step;     // spacing while one garment is open
+        let content = (n - 1) * step + fwMax + open * 2;
+        if (rack && !swipe && n > 1) {
+          // Rack: one fixed width. At rest the garments spread evenly over it;
+          // when one opens, the others squeeze together to make room.
+          const widest = (n - 1) * res.step + fwMax + open * 2;
+          const tightest = (n - 1) * Math.min(res.step, Math.max(minStep, fwMax * 0.12)) + fwMax + open * 2;
+          content = Math.min(widest, Math.max(tightest, n * maxStep));
+          step = content / n;
+          sq = (content - fwMax - open * 2) / (n - 1);
+        }
+        // Phone slider: no empty space before the first / after the last garment
+        const rowPad = swipe
+          ? (phoneSlide ? 8 : Math.max(pad + R, (W - step) / 2))
+          : pad + R;
+
+        const wasSwipe = this.swipe;
+        const wasPhone = this.phoneSlide;
+        const widthChanged = this._lastW !== W;
+        this.swipe = swipe;
+        this.phoneSlide = phoneSlide && swipe;
+        this.m = { step, h, open, top, pad: rowPad };
+
+        // Write the new sizes only if something changed, with animations off
+        // for that moment, so a resize never makes the garments wobble.
+        const sig = [swipe, h.toFixed(1), step.toFixed(1), sq.toFixed(1), open, rowPad.toFixed(1), Math.floor(rowPad * 2 + content)].join('|');
+        if (sig !== this._sig) {
+          this._sig = sig;
+          this.classList.add('is-fitting');
+          this.classList.toggle('is-swipe', swipe);
+          this.style.setProperty('--hr-h', h.toFixed(1) + 'px');
+          this.style.setProperty('--hr-side-w', step.toFixed(1) + 'px');
+          this.style.setProperty('--hr-side-w-sq', sq.toFixed(1) + 'px');
+          this.style.setProperty('--hr-open', open + 'px');
+          this.style.setProperty('--hr-gap', '0px');
+          this.style.setProperty('--hr-row-pad', rowPad.toFixed(1) + 'px');
+          this.style.setProperty('--hr-rack-inset', Math.max(0, rowPad - R - 12).toFixed(1) + 'px');
+          // One fixed width for the rack, wide enough for a garment opened in it
+          this.style.setProperty('--hr-row-min', Math.floor(rowPad * 2 + content) + 'px');
+          cancelAnimationFrame(this._fitEnd);
+          this._fitEnd = requestAnimationFrame(() => {
+            this._fitEnd = requestAnimationFrame(() => this.classList.remove('is-fitting'));
+          });
+        }
+        this.fitDrops();
+
+        // Left the phone slider (e.g. phone turned to landscape): close the garment
+        if (wasPhone && !this.phoneSlide) this.deactivate();
+        this.curve();
+
+        if (swipe && !wasSwipe) {
+          // Start a sliding rail in the middle, so it is clear there is more both ways
+          if (this.phoneSlide) {
+            if (this.current < 0) this.activate(Math.floor((n - 1) / 2), true);
+            this.centerOn(this.current, false);
+          } else {
+            this.track.scrollLeft = (this.track.scrollWidth - this.track.clientWidth) / 2;
+          }
+        } else if (this.phoneSlide && widthChanged) {
+          // Screen turned / resized while sliding: keep the open garment centred
+          this.centerOn(this.current, false);
+        }
+        this._lastW = W;
+      }
+
+      /* ---------- Ceiling bars stop at the bottom of the header ----------
+         Works whether the header sits above the banner or on top of it. */
+      fitDrops() {
+        const sy = window.scrollY;
+        const rodTop = this.getBoundingClientRect().top + sy + 18;
+        let hb = -Infinity;
+        document.querySelectorAll(
+          '.shopify-section-group-header-group, #shopify-section-header, .section-header, sticky-header, header'
+        ).forEach((el) => {
+          if (el.contains(this)) return;
+          const r = el.getBoundingClientRect();
+          if (!r.height) return;
+          const b = r.bottom + sy;
+          if (b <= rodTop - 4) hb = Math.max(hb, b); // lowest header edge above the rod
+        });
+        const len = hb === -Infinity ? 2000 : Math.max(0, rodTop - hb);
+        this.style.setProperty('--hr-drop-h', len.toFixed(1) + 'px');
+      }
+
+      /* ---------- Sliding rail: centre a garment / open the one in the middle ---------- */
+      // Scroll so garment i ends up in the middle, using its final (opened)
+      // size. The scroll uses the same easing and time as the opening, so
+      // the garment glides to the centre in one smooth movement.
+      centerOn(i, smooth) {
+        if (!this.m || i < 0 || !this.swipe) return;
+        const { step, h, open, top, pad } = this.m;
+        const aw = (h - top) * ratio(this.items[i]) + open * 2;
+        const target = Math.max(0, pad + i * step + aw / 2 - this.track.clientWidth / 2);
+        this.scrollTrack(target, smooth);
+      }
+
+      scrollTrack(target, smooth) {
+        this.stopScroll();
+        const t = this.track;
+        const s0 = t.scrollLeft;
+        const dist = target - s0;
+        if (!smooth || this.reduced || Math.abs(dist) < 1) {
+          t.scrollLeft = target;
+          this._auto = Date.now();
+          return;
+        }
+        const t0 = performance.now();
+        this._scrolling = true;
+        const tick = (now) => {
+          const p = Math.min(1, (now - t0) / SPEED);
+          t.scrollLeft = s0 + dist * EASE(p);
+          if (p < 1) this._raf = requestAnimationFrame(tick);
+          else { this._scrolling = false; this._auto = Date.now(); }
+        };
+        this._raf = requestAnimationFrame(tick);
+      }
+
+      stopScroll() {
+        cancelAnimationFrame(this._raf);
+        this._scrolling = false;
+      }
+
+      queueSlideEnd() {
+        clearTimeout(this._se);
+        this._se = setTimeout(() => this.onSlideEnd(), 140);
+      }
+
+      // When the finger stops sliding, open the garment nearest the middle
+      onSlideEnd() {
+        if (!this.phoneSlide || this._touching || this._scrolling) return;
+        if (Date.now() - (this._auto || 0) < 250) return;
+        const t = this.track;
+        const mid = t.getBoundingClientRect().left + t.clientWidth / 2;
+        let best = -1, dist = Infinity;
+        this.items.forEach((it, j) => {
+          const r = it.getBoundingClientRect();
+          const dd = Math.abs(r.left + r.width / 2 - mid);
+          if (dd < dist) { dist = dd; best = j; }
+        });
+        // At either end of the rail, open the end garment
+        if (t.scrollLeft <= 2) best = 0;
+        else if (t.scrollLeft >= t.scrollWidth - t.clientWidth - 2) best = this.items.length - 1;
+        if (best < 0) return;
+        if (best !== this.current) this.activate(best);
+        this.centerOn(best, true);
+      }
+
+      /* ---------- Tap: flip the garment and bring it to the centre ---------- */
+      onTap(i) {
+        if (this.current === i) {
+          // Already open: on the slider it stays open and is centred again
+          if (this.swipe) return this.centerOn(i, true);
+          return this.deactivate();
+        }
+        this.activate(i);
+        this.centerOn(i, true); // only does something on a sliding rail
+      }
+
+      // Restart a one-off animation class
+      replay(el, cls) {
+        if (!el) return;
+        if (el.classList.contains(cls)) { el.classList.remove(cls); void el.offsetWidth; }
+        el.classList.add(cls);
+      }
+
+      // Mobile only: replay the card flip on a garment
+      flip(el) {
+        if (!el || this.desktop.matches || this.reduced) return;
+        this.replay(el, 'is-flipping');
+      }
+
+      /* ---------- Active garment ---------- */
+      activate(i, quiet) {
+        if (i < 0 || i >= this.items.length || i === this.current) return;
+        clearTimeout(this._leaveT);
+        const prev = this.items[this.current];
+        if (prev) prev.classList.remove('is-active');
+        const next = this.items[i];
+        next.classList.add('is-active');
+        this.classList.add('has-active');
+        this.current = i;
+        if (!quiet) {
+          this.replay(next, 'is-swinging');
+          this.flip(next);
+          this.flip(prev);
+        }
+        this.push();
+        this.curve();
+        this.setTitle(next.dataset.title || '');
+      }
+
+      drawRail(sag) {
+        const rail = this.querySelector('.hr__rail');
+        if (!rail || rail.dataset.sag === String(sag)) return;
+        rail.dataset.sag = sag;
+        const H = sag * 2 + 30;
+        const mid = 18 + sag * 2;
+        rail.setAttribute('height', H);
+        rail.setAttribute('viewBox', '0 0 1000 ' + H);
+        rail.querySelectorAll('path').forEach((path) => {
+          const dy = parseFloat(path.dataset.dy) || 0;
+          path.setAttribute('d', `M0 ${18 + dy} Q500 ${mid + dy} 1000 ${18 + dy}`);
+        });
+        this.style.setProperty('--hr-sag', sag + 'px');
+      }
+
+      // Each hanger drops to sit on the sagging rail. Positions are worked out
+      // from the final layout, so garments glide along the curve together
+      // with the open/close animation.
+      curve() {
+        if (!this.m) return;
+        // A sliding rail is longer than the screen, so it stays straight
+        const sag = this.swipe ? 0 : +this.dataset.sag || 0;
+        this.drawRail(sag);
+        if (!sag) return this.items.forEach((it) => it.style.removeProperty('--drop'));
+        const { step, h, open, top, pad } = this.m;
+        const W = this.clientWidth;
+        const widths = this.items.map((it, j) => j === this.current
+          ? (h - top) * ratio(it) + open * 2
+          : step);
+        const rowW = Math.max(widths.reduce((a, b) => a + b, 0) + pad * 2, parseFloat(this.style.getPropertyValue('--hr-row-min')) || 0);
+        let x = Math.max(0, (W - rowW) / 2) + pad;
+        this.items.forEach((it, j) => {
+          const u = Math.min(1, Math.max(0, (x + widths[j] / 2) / W));
+          x += widths[j];
+          // Same curve as the rail: a quadratic bend, lowest in the middle
+          it.style.setProperty('--drop', (4 * sag * u * (1 - u)).toFixed(1) + 'px');
+        });
+      }
+
+      // Garments next to the opened one lean away from it, like hangers
+      // pushed aside in a wardrobe. The effect fades with distance.
+      push() {
+        const c = this.current;
+        const strength = this.desktop.matches ? 3 : 2;
+        this.items.forEach((it, j) => {
+          const sw = it.querySelector('.hr__swing');
+          if (c < 0 || j === c) return sw.style.removeProperty('--push');
+          const dist = Math.abs(j - c);
+          const deg = Math.max(0, strength - (dist - 1) * 1.1);
+          // left of the opened garment leans left (bottom swings out), right leans right
+          sw.style.setProperty('--push', (j < c ? deg : -deg).toFixed(2) + 'deg');
+        });
+      }
+
+      deactivate() {
+        clearTimeout(this._leaveT);
+        if (this.current < 0) return;
+        const prev = this.items[this.current];
+        if (prev) prev.classList.remove('is-active');
+        this.flip(prev);
+        this.classList.remove('has-active');
+        this.current = -1;
+        this.push();
+        this.curve();
+        this.setTitle('');
+      }
+
+      setTitle(text) {
+        if (!this.titleEl || this.titleEl.textContent === text) return;
+        this.titleEl.classList.add('is-changing');
+        clearTimeout(this._t);
+        this._t = setTimeout(() => {
+          this.titleEl.textContent = text;
+          this.titleEl.classList.remove('is-changing');
+        }, 180);
+      }
+    });
+  })();
+</script>
+
+{% schema %}
+{
+  "name": "Hanging rack banner",
+  "tag": "div",
+  "class": "section-hanging-rack",
+  "max_blocks": 20,
+  "settings": [
+    { "type": "header", "content": "Text" },
+    { "type": "text", "id": "eyebrow_left", "label": "Top label (bold)", "default": "New Collection" },
+    { "type": "text", "id": "eyebrow_right", "label": "Top label (light)", "default": "Premium Designwear" },
+    { "type": "text", "id": "button_label", "label": "Button label", "default": "Shop the Collection" },
+    { "type": "url", "id": "button_link", "label": "Button link" },
+    { "type": "color", "id": "button_circle", "label": "Button circle color", "default": "#f0d68e" },
+    { "type": "header", "content": "Animation" },
+    { "type": "checkbox", "id": "entrance", "label": "Entrance animation", "info": "Garments drop onto the rail when the section comes into view.", "default": true },
+    { "type": "checkbox", "id": "breeze", "label": "Breeze effect", "info": "A slow gust sways the clothes every few seconds.", "default": true },
+    { "type": "range", "id": "breeze_every", "label": "Breeze every", "min": 4, "max": 20, "step": 1, "unit": "s", "default": 7 },
+    { "type": "range", "id": "breeze_strength", "label": "Breeze strength", "min": 1, "max": 6, "step": 0.5, "unit": "°", "default": 3 },
+    { "type": "header", "content": "Colors" },
+    { "type": "color", "id": "bg_top", "label": "Background top", "default": "#ffffff" },
+    { "type": "color", "id": "bg_bottom", "label": "Background bottom", "default": "#ffffff" },
+    { "type": "color", "id": "text_color", "label": "Text", "default": "#1a1a1a" },
+    { "type": "color", "id": "accent", "label": "Accent badge color", "default": "#b23a3a" },
+    { "type": "header", "content": "Rack" },
+    {
+      "type": "select", "id": "image_style", "label": "My images are", "default": "solid",
+      "options": [
+        { "value": "solid", "label": "Photos with white / plain background" },
+        { "value": "cutout", "label": "Transparent PNG cut-outs (adds shadow)" }
+      ]
+    },
+    { "type": "range", "id": "bg_cleanup", "label": "White background removal", "info": "For photos with a white background. Raise if a light edge or box still shows; lower if white parts of a garment fade.", "min": 0, "max": 20, "step": 1, "unit": "%", "default": 6 },
+    { "type": "checkbox", "id": "no_crop", "label": "Never crop images", "info": "The full photo always shows. Empty space around a garment may overlap its neighbour, so items can sit closer.", "default": true },
+    { "type": "checkbox", "id": "show_hook", "label": "Show hanger hook", "info": "Turn off if your images already include a hanger.", "default": true },
+    { "type": "checkbox", "id": "align_hooks", "label": "Hang photo hangers on the rod", "info": "When your photos include their own hanger (hook above off), each photo is lined up so its hook rests on the rod.", "default": true },
+    { "type": "range", "id": "hook_adjust", "label": "Hanger height fine-tune", "info": "Move all hangers up (minus) or down (plus) on the rod.", "min": -10, "max": 10, "step": 1, "unit": "px", "default": 0 },
+    { "type": "range", "id": "spacing", "label": "Garment spacing (desktop)", "info": "Distance between garments on the rail. Lower = closer. They also move closer automatically so all fit the screen without scrolling.", "min": 16, "max": 300, "step": 4, "unit": "px", "default": 88 },
+    {
+      "type": "select", "id": "small_layout", "label": "When garments don't fit the screen", "default": "auto",
+      "options": [
+        { "value": "auto", "label": "Auto: fit, slide only if crowded" },
+        { "value": "fit", "label": "Always fit on screen" },
+        { "value": "swipe", "label": "Slide on phones and tablets" }
+      ]
+    },
+    {
+      "type": "select", "id": "rail_type", "label": "Hang the clothes on", "default": "rack",
+      "options": [
+        { "value": "rack", "label": "Clothing rack (rod, posts, base)" },
+        { "value": "line", "label": "Rod across the full width" }
+      ]
+    },
+    {
+      "type": "range", "id": "rod_thickness", "label": "Rod thickness", "min": 3, "max": 14, "step": 1, "unit": "px", "default": 6
+    },
+    {
+      "type": "select", "id": "rail_finish", "label": "Rail", "default": "color",
+      "options": [
+        { "value": "color", "label": "Rod color (pick below)" },
+        { "value": "walnut", "label": "Wood: dark walnut" },
+        { "value": "oak", "label": "Wood: light oak" },
+        { "value": "chrome", "label": "Chrome" }
+      ]
+    },
+    { "type": "color", "id": "rod_color", "label": "Rod color", "info": "Used when Rail is set to Rod color. Shading is made from this colour.", "default": "#f0d68e" },
+    { "type": "range", "id": "rail_bend", "label": "Rail curve", "info": "0 = straight rail. Raise to let it bend down in the middle.", "min": 0, "max": 60, "step": 2, "unit": "px", "default": 0 },
+    { "type": "range", "id": "cloth_gap", "label": "Extra space between clothes", "info": "Adds breathing room between garments. If there isn't enough screen width, they move closer again so nothing scrolls.", "min": 0, "max": 80, "step": 2, "unit": "px", "default": 24 },
+    { "type": "range", "id": "hover_space", "label": "Space opened on hover", "info": "Room the neighbouring garments make when one is hovered.", "min": 0, "max": 120, "step": 4, "unit": "px", "default": 40 },
+    { "type": "range", "id": "garment_height", "label": "Garment height (desktop)", "min": 240, "max": 900, "step": 10, "unit": "px", "default": 560 },
+    { "type": "range", "id": "max_screen_height", "label": "Max garment height (% of screen)", "min": 50, "max": 100, "step": 5, "unit": "%", "default": 90 },
+    {
+      "type": "select", "id": "mobile_layout", "label": "Mobile layout", "default": "slide",
+      "options": [
+        { "value": "slide", "label": "Slider (middle garment opens)" },
+        { "value": "fit", "label": "All on screen (small)" }
+      ]
+    },
+    { "type": "range", "id": "spacing_mobile", "label": "Garment spacing (mobile)", "min": 10, "max": 150, "step": 2, "unit": "px", "default": 40 },
+    { "type": "range", "id": "garment_height_mobile", "label": "Garment height (mobile)", "min": 180, "max": 600, "step": 10, "unit": "px", "default": 360 },
+    { "type": "range", "id": "footer_gap", "label": "Space above product name", "min": 0, "max": 120, "step": 4, "unit": "px", "default": 20 },
+    { "type": "range", "id": "padding_top", "label": "Top padding", "min": 0, "max": 180, "step": 4, "unit": "px", "default": 40 },
+    { "type": "range", "id": "padding_bottom", "label": "Bottom padding", "min": 0, "max": 120, "step": 4, "unit": "px", "default": 48 }
+  ],
+  "blocks": [
+    {
+      "type": "garment",
+      "name": "Garment",
+      "settings": [
+        { "type": "image_picker", "id": "side_image", "label": "Side view image", "info": "Use the same photo size as the front view (e.g. 1000 x 1400 px)." },
+        { "type": "image_picker", "id": "front_image", "label": "Front view image", "info": "Same photo size as the side view, garment touching the top edge." },
+        { "type": "product", "id": "product", "label": "Product (optional)", "info": "Used for the name if the title is empty." },
+        { "type": "text", "id": "title", "label": "Title", "default": "Party Dress" },
+        { "type": "text", "id": "badge", "label": "Tag text", "info": "e.g. -20%, NEW, ONLY 3 LEFT" },
+        {
+          "type": "select", "id": "badge_style", "label": "Tag style", "default": "dark",
+          "options": [
+            { "value": "dark", "label": "Dark" },
+            { "value": "light", "label": "Light" },
+            { "value": "accent", "label": "Accent" }
+          ]
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Hanging rack banner",
+      "blocks": [
+        { "type": "garment" },
+        { "type": "garment", "settings": { "badge": "-20%" } },
+        { "type": "garment" },
+        { "type": "garment", "settings": { "badge": "Only 3 left" } },
+        { "type": "garment" }
+      ]
+    }
+  ]
+}
+{% endschema %}

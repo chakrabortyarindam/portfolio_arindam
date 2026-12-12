@@ -1,4 +1,7 @@
 import yaminiMalaniImage from './assets/yamini-malani.jpg'
+import getLocalImage from './assets/getlocal.jpg'
+import ekalRunImage from './assets/ekalrun.jpg'
+import grapheCareersImage from './assets/careers.jpg'
 
 export const featuredProjects = [
   {
@@ -95,5 +98,32 @@ export const featuredProjects = [
     platforms: ['WordPress', 'Responsive UI', 'Business Website'],
     image: './images/aviaarc.jpg',
     alt: 'Website preview of AVIA ARC Trip Support',
+  },
+  {
+    number: '11',
+    type: 'WORDPRESS / TRAVEL WEBSITE',
+    title: 'Get Local Tours',
+    description: 'Built a responsive WordPress site for Get Local, showcasing its cinematic walking tours, holiday packages, and destinations across India.',
+    platforms: ['WordPress', 'Travel', 'Responsive UI'],
+    image: getLocalImage,
+    alt: 'Website preview of Get Local Tours',
+  },
+  {
+    number: '12',
+    type: 'WORDPRESS / EVENT WEBSITE',
+    title: 'Ekal Run',
+    description: 'Built a responsive WordPress site for Ekal Run, a charity half marathon, covering race details, registration, results, and media.',
+    platforms: ['WordPress', 'Event', 'Responsive UI'],
+    image: ekalRunImage,
+    alt: 'Website preview of Ekal Run',
+  },
+  {
+    number: '13',
+    type: 'REACT / CAREERS PORTAL',
+    title: 'Graphē Careers',
+    description: 'Built a React careers portal for Graphē, with job search, department filters, team pages, and open-role listings.',
+    platforms: ['React', 'Job Portal', 'Responsive UI'],
+    image: grapheCareersImage,
+    alt: 'Website preview of Graphē Careers',
   },
 ];
